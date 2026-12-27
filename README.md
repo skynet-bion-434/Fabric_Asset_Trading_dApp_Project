@@ -16,6 +16,91 @@ The trading scenario is adapted from Hyperledger Fabric’s official secured ass
 | 6 | The same receipt in CouchDB and after restarting
 
 
+## Extension · Filtering, cancellation and audit history
+
+The base trading DApp is extended with four features across the three desks. The existing private-price trading flow is unchanged. Each feature follows the same path: `public/app.js` → `server/routes.js` → Fabric Gateway → `chaincode/trading.js`.
+
+| Feature | Summary | Desks |
+| --- | --- | --- |
+| 1 · Categorized listing | Every new asset records a `category` | Org1 lists; all desks see it |
+| 2 · Search and filter | Shared Ledger filtered by asset ID, category and status | Org1, Org2, Org3 |
+| 3 · Cancel listing | An unsold listing is withdrawn with a `cancelReason` | Org1 |
+| 4 · Audit history | Chronological public history of an asset | Org1, Org2, Org3 |
+
+`bash run.sh` starts the network, deploys `bractrade`, joins Org3 and serves all three desks. When an older Fabric network blocks the startup and cannot be parked, the script asks for confirmation before deleting it.
+
+### Feature 1 · Categorized listing
+
+| Layer | Implementation |
+| --- | --- |
+| Chaincode | `CreateAsset(id, description, category)` requires a category of 1–40 characters and stores it on the asset |
+| API | `POST /api/assets` accepts `category` |
+| UI | Category field with suggestions (Machinery, Electronics, RawMaterial) and a Category column |
+
+Demonstration:
+
+| Action | Expected result |
+| --- | --- |
+| Org1 lists `LOOM-01`, Handloom machine, Machinery | The asset appears as `LISTED` with its category on all three desks |
+| Org1 lists a second asset with category Electronics | Both categories are visible in the Shared Ledger |
+
+### Feature 2 · Search and filter
+
+| Layer | Implementation |
+| --- | --- |
+| Chaincode | `QueryAssets(id, category, status)`: partial ID match, exact category match ignoring case, status `LISTED`, `CANCELLED` or `SETTLED` |
+| API | `GET /api/assets?id=&category=&status=` |
+| UI | Search and Clear controls above the Shared Ledger |
+
+Filtering runs in the chaincode over all assets, so it also works on the Org3 peer, which uses LevelDB.
+
+Demonstration:
+
+| Action | Expected result |
+| --- | --- |
+| Filter by category Machinery | Only Machinery assets are listed |
+| Filter by part of an asset ID | Only matching IDs are listed |
+| Filter by status, then select Clear | Matching assets are listed, then the full ledger returns |
+
+### Feature 3 · Cancel listing
+
+| Layer | Implementation |
+| --- | --- |
+| Chaincode | `CancelListing(id, reason)` allows only the Org1 owner of a `LISTED` asset; `requireListed` blocks terms and settlement afterwards |
+| API | `POST /api/assets/:id/cancel`, endorsed by Org1 and Org2 |
+| UI | Cancel listing form on the seller desk |
+
+Demonstration:
+
+| Action | Expected result |
+| --- | --- |
+| Org1 cancels a listed asset with a reason | Status becomes `CANCELLED` and the reason is shown |
+| Org2 and Org3 view the same asset | No cancel control; a direct API call is rejected |
+| Terms or settlement are requested for the cancelled asset | The request is rejected |
+
+```bash
+curl -i -H 'Content-Type: application/json' -d '{"reason":"test"}' http://127.0.0.1:3102/api/assets/LOOM-01/cancel
+```
+
+### Feature 4 · Audit history
+
+| Layer | Implementation |
+| --- | --- |
+| Chaincode | `GetAssetHistory(id)` reads the key history and returns `txId`, `timestamp`, `owner`, `status`, `category`, `cancelReason`, oldest first |
+| API | `GET /api/assets/:id/history` |
+| UI | View asset history button and table |
+
+Private prices and trade codes are never part of the history.
+
+Demonstration:
+
+| Action | Expected result |
+| --- | --- |
+| Org3 opens the history of the cancelled asset | A `LISTED` entry followed by a `CANCELLED` entry with its reason |
+| Org3 opens the history of a settled asset | A `LISTED` entry followed by a `SETTLED` entry with owner `Org2MSP` |
+
+The remainder of this document is the original lab guide. Its screenshots predate the extension, the `ReadOwner` query in Checkpoint 2 is not part of this code, and `npm run test:live` lists assets without a category, so it does not match the extended contract.
+
 ## From Lab 1 and Ethereum to this DApp
 
 In Fabric Lab 1 you invoked `TransferAsset` as Org1, then read `asset6` as Org2. There was **one transfer and two observations**. This time the owner is an organization identified by Fabric, and chaincode checks who may change it.
