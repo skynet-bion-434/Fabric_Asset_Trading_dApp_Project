@@ -28,15 +28,18 @@ function appFor(org, { contract, channel, peer }, port) {
             arguments: args, endorsingOrganizations: [org]
         })));
     }
-    app.get('/api/assets', async (req, res) => res.json(await read('ListAssets', [])));
+    app.get('/api/assets', async (req, res) => {
+        const args = ['id', 'category', 'status'].map(name => String(req.query[name] || ''));
+        res.json(await read('QueryAssets', args));
+    });
     app.get('/api/assets/:id', async (req, res) => res.json(await read('ReadAsset', [req.params.id])));
     app.get('/api/assets/:id/terms', async (req, res) => res.json(await read('ReadMyTerms', [req.params.id])));
     app.post('/api/assets', async (req, res) => {
-        const { id, description } = req.body || {};
-        if (typeof id !== 'string' || typeof description !== 'string') {
-            return res.status(400).json({ error: 'Enter an asset ID and description.' });
+        const { id, description, category } = req.body || {};
+        if (typeof id !== 'string' || typeof description !== 'string' || typeof category !== 'string') {
+            return res.status(400).json({ error: 'Enter an asset ID, description and category.' });
         }
-        await contract.submit('CreateAsset', { arguments: [id, description], endorsingOrganizations: [org] });
+        await contract.submit('CreateAsset', { arguments: [id, description, category], endorsingOrganizations: [org] });
         res.status(201).json({ message: 'Asset listed.' });
     });
     app.post('/api/assets/:id/terms', async (req, res) => {

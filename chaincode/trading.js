@@ -29,12 +29,13 @@ function privateCollection(ctx) {
 }
 
 class AssetTrading extends Contract {
-    async CreateAsset(ctx, id, description) {
+    async CreateAsset(ctx, id, description, category) {
         requireTrade(ctx.clientIdentity.getMSPID() === SELLER, 'Only Org1 can list assets.');
         const key = assetKey(id);
         requireTrade(description.trim().length > 0 && description.length <= 100, 'Enter a description of 1–100 characters.');
+        requireTrade(category.trim().length > 0 && category.length <= 40, 'Enter a category of 1–40 characters.');
         requireTrade(!(await ctx.stub.getState(key)).length, 'Asset ID already exists.');
-        const asset = { id, description: description.trim(), owner: SELLER, status: 'LISTED' };
+        const asset = { id, description: description.trim(), category: category.trim(), owner: SELLER, status: 'LISTED' };
         await ctx.stub.putState(key, Buffer.from(JSON.stringify(asset)));
 
         // Future updates to this public asset require a peer from each organization.
@@ -49,6 +50,16 @@ class AssetTrading extends Contract {
             assets.push(JSON.parse(entry.value.toString()));
         }
         return JSON.stringify(assets);
+    }
+
+    async QueryAssets(ctx, id, category, status) {
+        const wantId = id.trim().toUpperCase();
+        const wantCategory = category.trim().toLowerCase();
+        const assets = JSON.parse(await this.ListAssets(ctx));
+        return JSON.stringify(assets.filter(asset =>
+            (!wantId || asset.id.includes(wantId)) &&
+            (!wantCategory || (asset.category || '').toLowerCase() === wantCategory) &&
+            (!status || asset.status === status)));
     }
 
     async ReadAsset(ctx, id) {
