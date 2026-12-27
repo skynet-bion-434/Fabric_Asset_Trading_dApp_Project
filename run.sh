@@ -8,9 +8,20 @@ rev=5789681b4f4d24e58fa40f19a69f5496892374b6
 names="peer0.org1.example.com peer0.org2.example.com peer0.org3.example.com orderer.example.com couchdb0 couchdb1 couchdb4 ca_org1 ca_org2 ca_org3 ca_orderer"
 die(){ echo "$*"; exit 1; }
 
-for c in git curl jq docker; do command -v $c >/dev/null || die "missing $c, run: sudo apt install -y git curl jq docker.io docker-compose-v2"; done
-docker info >/dev/null 2>&1 || die 'docker not reachable, run: sudo systemctl enable --now docker && sudo usermod -aG docker "$USER" && newgrp docker'
-docker compose version >/dev/null 2>&1 || die "missing compose, run: sudo apt install -y docker-compose-v2"
+pkg(){ echo "installing: $*"; sudo apt-get update && sudo apt-get install -y "$@"; }
+miss=""
+for c in git curl jq; do command -v $c >/dev/null || miss="$miss $c"; done
+command -v docker >/dev/null || miss="$miss docker.io"
+[ -z "$miss" ] || pkg ca-certificates $miss || die "could not install:$miss (needs sudo)"
+docker compose version >/dev/null 2>&1 || pkg docker-compose-v2 || pkg docker-compose-plugin || die "could not install docker compose (needs sudo)"
+if ! docker info >/dev/null 2>&1; then
+  sudo systemctl enable --now docker || die "could not start docker (needs sudo)"
+  if ! docker info >/dev/null 2>&1; then
+    [ -z "$IN_SG" ] || die "docker still not reachable, sign out and back in, then run again"
+    sudo usermod -aG docker "$USER" || die "could not add you to the docker group (needs sudo)"
+    exec sg docker -c "IN_SG=1 bash ./run.sh $*"
+  fi
+fi
 
 node_ok(){ command -v node >/dev/null && node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a==22&&b>=12)?0:1)'; }
 if ! node_ok; then
@@ -61,6 +72,17 @@ elif conflict; then
   bash scripts/select-network.sh trading --apply || true
   if conflict; then reset_network; fi
 fi
+
+for p in 7050 7051 9051 11051 5984 7984 7054 8054 9054 11054; do
+  for c in $(docker ps --filter publish=$p --format '{{.Names}}'); do
+    [[ " $names " == *" $c "* ]] && continue
+    read -rp "$c is using port $p, type yes to stop it: " a
+    [ "$a" = yes ] || die "free port $p and run again"
+    docker stop $c >/dev/null
+  done
+done
+
+for i in hyperledger/fabric-nodeenv:2.5 couchdb:3.4.2; do docker image inspect $i >/dev/null 2>&1 || docker pull $i; done
 
 npm ci
 npm run network
