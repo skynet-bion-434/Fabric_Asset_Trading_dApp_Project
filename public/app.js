@@ -2,6 +2,8 @@
 
 const byId = id => document.getElementById(id);
 const terms = byId('terms-form');
+const filters = byId('filter-form');
+const cancel = byId('cancel-form');
 let org, selectedId;
 let assets = [];
 
@@ -42,7 +44,7 @@ function render() {
         select.textContent = item.id;
         select.onclick = () => choose(item.id);
         row.insertCell().append(select);
-        for (const value of [item.description, item.owner, item.status]) row.insertCell().textContent = value;
+        for (const value of [item.description, item.category || '—', item.owner, item.status]) row.insertCell().textContent = value;
         row.classList.toggle('selected', item.id === selectedId);
     }
     byId('empty').hidden = assets.length > 0;
@@ -53,13 +55,17 @@ function render() {
     byId('selected-state').textContent = item.status;
     byId('settlement').hidden = org !== 'Org1MSP' || item.status !== 'LISTED';
     terms.hidden = item.status !== 'LISTED';
-    byId('receipt').hidden = !item.transactionId;
-    byId('receipt').textContent = item.transactionId ? 'Settlement transaction ' + item.transactionId : '';
+    cancel.hidden = org !== 'Org1MSP' || item.status !== 'LISTED';
+    const note = item.transactionId ? 'Settlement transaction ' + item.transactionId : item.cancelReason ? 'Cancelled: ' + item.cancelReason : '';
+    byId('receipt').hidden = !note;
+    byId('receipt').textContent = note;
 }
 
 function choose(id) {
     if (selectedId !== id) {
         terms.reset();
+        cancel.reset();
+        byId('history').hidden = true;
         byId('terms-result').textContent = '';
     }
     selectedId = id;
@@ -67,7 +73,9 @@ function choose(id) {
 }
 
 async function refresh(preferred = selectedId) {
-    assets = await api('assets');
+    assets = await api('assets?' + new URLSearchParams(new FormData(filters)));
+    byId('empty').textContent = [...new FormData(filters).values()].some(Boolean) ? 'No assets match these filters.' : 'No assets yet. List one from the Org1 seller desk.';
+    byId('history').hidden = true;
     choose(assets.some(item => item.id === preferred) ? preferred : assets[0]?.id);
 }
 
@@ -78,12 +86,38 @@ byId('create-form').onsubmit = event => {
     action(async () => {
         const data = Object.fromEntries(new FormData(form));
         await api('assets', data);
+        filters.reset();
         await refresh(data.id);
         form.reset();
         byId('listing').open = false;
         return 'Asset listed. Record your asking price below.';
     });
 };
+filters.onsubmit = event => {
+    event.preventDefault();
+    action(async () => { await refresh(); });
+};
+filters.querySelector('[type=reset]').onclick = () => { filters.reset(); action(async () => { await refresh(); }); };
+cancel.onsubmit = event => {
+    event.preventDefault();
+    action(async () => {
+        const id = selectedId;
+        const result = await api('assets/' + id + '/cancel', { reason: cancel.elements.reason.value });
+        filters.reset();
+        await refresh(id);
+        return result.message;
+    });
+};
+byId('show-history').onclick = () => action(async () => {
+    const records = await api('assets/' + selectedId + '/history');
+    const body = byId('history-rows');
+    body.replaceChildren();
+    for (const record of records) {
+        const row = body.insertRow();
+        for (const value of [new Date(record.timestamp).toLocaleString(), record.txId, record.owner, record.status, record.category || '—', record.cancelReason || '—']) row.insertCell().textContent = value;
+    }
+    byId('history').hidden = false;
+});
 byId('generate').onclick = () => { terms.elements.code.value = crypto.randomUUID().replaceAll('-', ''); };
 byId('copy').onclick = () => action(async () => {
     if (!terms.elements.code.value) throw new Error('Generate or enter a trade code first.');
