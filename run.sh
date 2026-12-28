@@ -87,7 +87,7 @@ for i in hyperledger/fabric-nodeenv:2.5 couchdb:3.4.2; do docker image inspect $
 npm ci
 npm run network
 npm run deploy
-npm run auditor:join
+npm run auditor:join || { sleep 5; npm run auditor:join; }
 node server/auditor.js &
 trap "kill $! 2>/dev/null || true" EXIT
 npm start
